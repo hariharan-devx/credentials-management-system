@@ -714,32 +714,33 @@ export class AuthService {
     dto: MfaDisableRequest,
     reqMeta: RequestMetadata,
   ): Promise<{ mfaEnabled: false }> {
-    const [user] = await this.db
-      .select()
-      .from(users)
-      .where(eq(users.id, userId))
-      .limit(1);
-
-    if (!user) {
-      throw new UnauthorizedException('User not found');
-    }
-
-    const validPassword = await this.crypto.verifyPassword(
-      dto.currentPassword,
-      user.passwordHash,
-    );
-    if (!validPassword) {
-      throw new UnauthorizedException('Invalid current password');
-    }
-
-    if (!user.mfaEnabled || !user.mfaSecretEncrypted) {
-      throw new BadRequestException('MFA is not enabled');
-    }
-
     await this.db.transaction(async (tx) => {
+      const [user] = await tx
+        .select()
+        .from(users)
+        .where(eq(users.id, userId))
+        .for('update')
+        .limit(1);
+
+      if (!user) {
+        throw new UnauthorizedException('User not found');
+      }
+
+      const validPassword = await this.crypto.verifyPassword(
+        dto.currentPassword,
+        user.passwordHash,
+      );
+      if (!validPassword) {
+        throw new UnauthorizedException('Invalid current password');
+      }
+
+      if (!user.mfaEnabled || !user.mfaSecretEncrypted) {
+        throw new BadRequestException('MFA is not enabled');
+      }
+
       const method = await this.mfa.verifyTotpOrRecovery(
         tx,
-        { id: user.id, mfaSecretEncrypted: user.mfaSecretEncrypted as string },
+        { id: user.id, mfaSecretEncrypted: user.mfaSecretEncrypted },
         dto.code,
       );
       if (!method) {

@@ -111,11 +111,26 @@ export function CredentialDetailDrawer({
 
   const isMountedRef = useRef(true);
   const clipboardTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const revealAbortRef = useRef<AbortController | null>(null);
+  const activeDrawerRef = useRef<{ open: boolean; credentialId: string | null }>({
+    open,
+    credentialId: credential?.id ?? null,
+  });
+
+  activeDrawerRef.current = {
+    open,
+    credentialId: credential?.id ?? null,
+  };
 
   useEffect(() => {
     isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
+      revealAbortRef.current?.abort();
+      if (clipboardTimerRef.current) {
+        clearTimeout(clipboardTimerRef.current);
+        clipboardTimerRef.current = null;
+      }
     };
   }, []);
 
@@ -127,19 +142,22 @@ export function CredentialDetailDrawer({
     }
   }, []);
 
-  // Wipe secret from memory on close or credential switch
+  // Wipe secret from memory and abort pending reveal calls on open/close or credential switch
   useEffect(() => {
-    if (!open) {
-      clearRevealedState(false);
-      setApiError(null);
-      setClipboardNotice(null);
-    }
+    revealAbortRef.current?.abort();
+    revealAbortRef.current = null;
+    clearRevealedState(false);
+    setIsLoadingReveal(false);
+    setIsCopying(false);
+    setApiError(null);
+    setClipboardNotice(null);
   }, [open, credential?.id, clearRevealedState]);
 
   // Wipe secret from memory on tab hidden
   useEffect(() => {
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'hidden') {
+        revealAbortRef.current?.abort();
         clearRevealedState(true);
       }
     };
@@ -149,24 +167,27 @@ export function CredentialDetailDrawer({
     };
   }, [clearRevealedState]);
 
-  // Auto-remask countdown timer
+  const hasRevealed = Boolean(revealed);
+
+  // Auto-remask countdown tick interval (pure state decrement)
   useEffect(() => {
-    if (!revealed || secondsLeft <= 0) {
+    if (!hasRevealed) {
       return;
     }
     const timer = setInterval(() => {
-      setSecondsLeft((prev) => {
-        if (prev <= 1) {
-          setRevealed(null);
-          setLiveAnnouncement('Secret automatically re-masked.');
-          return 0;
-        }
-        return prev - 1;
-      });
+      setSecondsLeft((prev) => (prev <= 1 ? 0 : prev - 1));
     }, 1000);
 
     return () => clearInterval(timer);
-  }, [revealed, secondsLeft]);
+  }, [hasRevealed]);
+
+  // Trigger re-mask side effects when countdown reaches zero
+  useEffect(() => {
+    if (hasRevealed && secondsLeft <= 0) {
+      setRevealed(null);
+      setLiveAnnouncement('Secret automatically re-masked.');
+    }
+  }, [hasRevealed, secondsLeft]);
 
   const scheduleClipboardClear = useCallback((timeoutSeconds: number) => {
     if (clipboardTimerRef.current) {
@@ -227,10 +248,27 @@ export function CredentialDetailDrawer({
       return;
     }
 
+    const targetId = credential.id;
+    revealAbortRef.current?.abort();
+    const controller = new AbortController();
+    revealAbortRef.current = controller;
+
     setIsLoadingReveal(true);
     setApiError(null);
     try {
-      const res = await credentialsApi.reveal(credential.id, { intent: 'reveal' });
+      const res = await credentialsApi.reveal(
+        targetId,
+        { intent: 'reveal' },
+        controller.signal,
+      );
+      if (
+        controller.signal.aborted ||
+        !isMountedRef.current ||
+        !activeDrawerRef.current.open ||
+        activeDrawerRef.current.credentialId !== targetId
+      ) {
+        return;
+      }
       const timeoutSeconds = getRevealTimeoutSeconds();
       setRevealed(res);
       setSecondsLeft(timeoutSeconds);
@@ -238,34 +276,100 @@ export function CredentialDetailDrawer({
         `Secret revealed for ${credential.name}; hiding in ${timeoutSeconds} seconds.`,
       );
     } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        return;
+      }
+      if (!isMountedRef.current || activeDrawerRef.current.credentialId !== targetId) {
+        return;
+      }
       if (err instanceof ApiError) {
         setApiError(err.message);
       } else {
         setApiError('Unable to reveal credential secret.');
       }
     } finally {
-      setIsLoadingReveal(false);
+      if (revealAbortRef.current === controller) {
+        revealAbortRef.current = null;
+      }
+      if (isMountedRef.current && !controller.signal.aborted) {
+        setIsLoadingReveal(false);
+      }
     }
   };
 
   const handleAuditedCopy = async () => {
     if (!credential) return;
+    const targetId = credential.id;
+    revealAbortRef.current?.abort();
+    const controller = new AbortController();
+    revealAbortRef.current = controller;
+
     setIsCopying(true);
     setApiError(null);
     try {
-      const res = await credentialsApi.reveal(credential.id, { intent: 'copy' });
+      const res = await credentialsApi.reveal(
+        targetId,
+        { intent: 'copy' },
+        controller.signal,
+      );
+      if (
+        controller.signal.aborted ||
+        !isMountedRef.current ||
+        !activeDrawerRef.current.open ||
+        activeDrawerRef.current.credentialId !== targetId
+      ) {
+        return;
+      }
       const secret = extractPrimarySecret(res);
       await copyValueToClipboard(secret, 'Secret');
     } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        return;
+      }
+      if (!isMountedRef.current || activeDrawerRef.current.credentialId !== targetId) {
+        return;
+      }
       if (err instanceof ApiError) {
         setApiError(err.message);
       } else {
         setApiError('Unable to copy credential secret.');
       }
     } finally {
-      setIsCopying(false);
+      if (revealAbortRef.current === controller) {
+        revealAbortRef.current = null;
+      }
+      if (isMountedRef.current && !controller.signal.aborted) {
+        setIsCopying(false);
+      }
     }
   };
+
+  const handleFieldCopy = useCallback(
+    async (value: string, label: string) => {
+      if (!credential) return;
+      const targetId = credential.id;
+      setApiError(null);
+      try {
+        await credentialsApi.reveal(targetId, { intent: 'copy' });
+        if (
+          !isMountedRef.current ||
+          !activeDrawerRef.current.open ||
+          activeDrawerRef.current.credentialId !== targetId
+        ) {
+          return;
+        }
+        await copyValueToClipboard(value, label);
+      } catch (err) {
+        if (!isMountedRef.current) return;
+        if (err instanceof ApiError) {
+          setApiError(err.message);
+        } else {
+          setApiError(`Unable to copy ${label}.`);
+        }
+      }
+    },
+    [credential, copyValueToClipboard],
+  );
 
   const renderSecretFields = () => {
     if (!credential) return null;
@@ -280,7 +384,7 @@ export function CredentialDetailDrawer({
               label="API Key"
               value={payload?.apiKey ?? ''}
               masked={isMasked}
-              onCopyField={(val, lbl) => void copyValueToClipboard(val, lbl)}
+              onCopyField={(val, lbl) => void handleFieldCopy(val, lbl)}
             />
             {(isMasked || payload?.prefix) && (
               <SecretRow
@@ -289,7 +393,7 @@ export function CredentialDetailDrawer({
                 masked={isMasked}
                 onCopyField={
                   payload?.prefix
-                    ? (val, lbl) => void copyValueToClipboard(val, lbl)
+                    ? (val, lbl) => void handleFieldCopy(val, lbl)
                     : undefined
                 }
               />
@@ -307,13 +411,13 @@ export function CredentialDetailDrawer({
               value={payload?.username ?? ''}
               masked={isMasked}
               monospace={false}
-              onCopyField={(val, lbl) => void copyValueToClipboard(val, lbl)}
+              onCopyField={(val, lbl) => void handleFieldCopy(val, lbl)}
             />
             <SecretRow
               label="Password"
               value={payload?.password ?? ''}
               masked={isMasked}
-              onCopyField={(val, lbl) => void copyValueToClipboard(val, lbl)}
+              onCopyField={(val, lbl) => void handleFieldCopy(val, lbl)}
             />
             {(isMasked || payload?.url) && (
               <SecretRow
@@ -323,7 +427,7 @@ export function CredentialDetailDrawer({
                 monospace={false}
                 onCopyField={
                   payload?.url
-                    ? (val, lbl) => void copyValueToClipboard(val, lbl)
+                    ? (val, lbl) => void handleFieldCopy(val, lbl)
                     : undefined
                 }
               />
@@ -340,20 +444,20 @@ export function CredentialDetailDrawer({
               label="Client ID"
               value={payload?.clientId ?? ''}
               masked={isMasked}
-              onCopyField={(val, lbl) => void copyValueToClipboard(val, lbl)}
+              onCopyField={(val, lbl) => void handleFieldCopy(val, lbl)}
             />
             <SecretRow
               label="Client Secret"
               value={payload?.clientSecret ?? ''}
               masked={isMasked}
-              onCopyField={(val, lbl) => void copyValueToClipboard(val, lbl)}
+              onCopyField={(val, lbl) => void handleFieldCopy(val, lbl)}
             />
             <SecretRow
               label="Token URL"
               value={payload?.tokenUrl ?? ''}
               masked={isMasked}
               monospace={false}
-              onCopyField={(val, lbl) => void copyValueToClipboard(val, lbl)}
+              onCopyField={(val, lbl) => void handleFieldCopy(val, lbl)}
             />
             <SecretRow
               label="Scopes"
@@ -384,7 +488,7 @@ export function CredentialDetailDrawer({
                 label={entry.key}
                 value={entry.value}
                 masked={false}
-                onCopyField={(val, lbl) => void copyValueToClipboard(val, lbl)}
+                onCopyField={(val, lbl) => void handleFieldCopy(val, lbl)}
               />
             ))}
           </Stack>

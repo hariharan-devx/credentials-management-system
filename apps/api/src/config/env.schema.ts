@@ -114,7 +114,7 @@ export function parseEnv(rawEnv: Record<string, string | undefined>): ParsedEnv 
     nodeEnv: parsed.NODE_ENV,
     port: parsed.PORT,
     corsOrigins,
-    cookieSecure: parsed.COOKIE_SECURE,
+    cookieSecure: parsed.NODE_ENV === 'production' ? true : parsed.COOKIE_SECURE,
     jwtAccessSecret: parsed.JWT_ACCESS_SECRET,
     jwtAccessTtlSeconds: parsed.JWT_ACCESS_TTL_SECONDS,
     jwtRefreshTtlSeconds: parsed.JWT_REFRESH_TTL_SECONDS,

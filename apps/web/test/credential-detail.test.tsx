@@ -202,4 +202,57 @@ describe('CredentialDetailDrawer reveal & copy security controls', () => {
     expect(writeTextMock).toHaveBeenLastCalledWith('');
     expect(liveRegion).toHaveTextContent(/clipboard cleared/i);
   });
+
+  it('wipes revealed secret when switching to another credential while open', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      jsonResponse({
+        id: SAMPLE_API_CREDENTIAL.id,
+        type: 'API_KEY',
+        payload: { apiKey: 'sk_live_first_secret_1111' },
+      }),
+    );
+
+    const SECOND_CREDENTIAL: CredentialMetadata = {
+      ...SAMPLE_API_CREDENTIAL,
+      id: '44444444-4444-4444-8444-444444444444',
+      name: 'GitHub Token',
+    };
+
+    const { rerender } = render(
+      <ThemeProvider theme={vaultTheme}>
+        <CredentialDetailDrawer
+          credential={SAMPLE_API_CREDENTIAL}
+          open
+          onClose={vi.fn()}
+          onEdit={vi.fn()}
+          onDeleteRequest={vi.fn()}
+        />
+      </ThemeProvider>,
+    );
+
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole('button', { name: /reveal secret for stripe production/i }),
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(screen.getByText('sk_live_first_secret_1111')).toBeInTheDocument();
+
+    rerender(
+      <ThemeProvider theme={vaultTheme}>
+        <CredentialDetailDrawer
+          credential={SECOND_CREDENTIAL}
+          open
+          onClose={vi.fn()}
+          onEdit={vi.fn()}
+          onDeleteRequest={vi.fn()}
+        />
+      </ThemeProvider>,
+    );
+
+    expect(screen.queryByText('sk_live_first_secret_1111')).not.toBeInTheDocument();
+    expect(screen.getAllByText('••••••••••••').length).toBeGreaterThanOrEqual(1);
+  });
 });

@@ -37,8 +37,14 @@ export interface PasswordResetRequestResponse {
 }
 
 export const authApi = {
-  me(signal?: AbortSignal): Promise<AuthUserResponse> {
-    return apiClient.get<AuthUserResponse>('/auth/me', { signal });
+  me(
+    signal?: AbortSignal,
+    options?: { suppressUnauthorizedHandler?: boolean },
+  ): Promise<AuthUserResponse> {
+    return apiClient.get<AuthUserResponse>('/auth/me', {
+      signal,
+      suppressUnauthorizedHandler: options?.suppressUnauthorizedHandler,
+    });
   },
 
   register(payload: RegisterRequest): Promise<AuthUserResponse> {

@@ -158,6 +158,17 @@ function buildFieldErrors(
       continue;
     }
 
+    if (mapped === 'kvEntries') {
+      const existing = (Array.isArray(fieldErrors.kvEntries)
+        ? fieldErrors.kvEntries
+        : []) as Array<Record<string, unknown>> & {
+        root?: { type: string; message: string };
+      };
+      existing.root = { type: 'manual', message: issue.message };
+      fieldErrors.kvEntries = existing;
+      continue;
+    }
+
     if (mapped.startsWith('kvEntries.')) {
       const parts = mapped.split('.');
       const idx = Number(parts[1]);
@@ -165,7 +176,9 @@ function buildFieldErrors(
       if (!Number.isNaN(idx) && prop) {
         const list = (Array.isArray(fieldErrors.kvEntries)
           ? fieldErrors.kvEntries
-          : []) as Array<Record<string, unknown>>;
+          : []) as Array<Record<string, unknown>> & {
+          root?: { type: string; message: string };
+        };
         list[idx] = {
           ...(list[idx] ?? {}),
           [prop]: { type: 'manual', message: issue.message },

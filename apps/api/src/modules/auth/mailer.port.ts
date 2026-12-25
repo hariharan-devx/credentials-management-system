@@ -2,6 +2,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { RedactingLogger } from '../../common/redacting-logger';
 
 export const MAILER_PORT = Symbol('MAILER_PORT');
+const MAX_DEV_OUTBOX_SIZE = 100;
 
 export interface PasswordResetEmail {
   to: string;
@@ -17,9 +18,18 @@ export interface MailerPort {
 export class DevInMemoryMailer implements MailerPort {
   readonly outbox: PasswordResetEmail[] = [];
 
-  constructor(@Inject(RedactingLogger) private readonly logger: RedactingLogger) {}
+  constructor(@Inject(RedactingLogger) private readonly logger: RedactingLogger) {
+    if (process.env.NODE_ENV === 'production') {
+      throw new Error(
+        'DevInMemoryMailer cannot be used in production; configure a real MailerPort adapter.',
+      );
+    }
+  }
 
   async sendPasswordResetEmail(email: PasswordResetEmail): Promise<void> {
+    if (this.outbox.length >= MAX_DEV_OUTBOX_SIZE) {
+      this.outbox.shift();
+    }
     this.outbox.push(email);
     this.logger.log(
       {

@@ -84,7 +84,10 @@ export const credentialsApi = {
   reveal(
     id: string,
     request: RevealCredentialRequest = { intent: 'reveal' },
+    signal?: AbortSignal,
   ): Promise<RevealCredentialResponse> {
-    return apiClient.post<RevealCredentialResponse>(`/credentials/${id}/reveal`, request);
+    return apiClient.post<RevealCredentialResponse>(`/credentials/${id}/reveal`, request, {
+      signal,
+    });
   },
 };

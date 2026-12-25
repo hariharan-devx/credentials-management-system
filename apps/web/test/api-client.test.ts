@@ -158,4 +158,37 @@ describe('apiClient', () => {
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     expect(onUnauthorized).not.toHaveBeenCalled();
   });
+
+  it('refreshes expired session on GET /auth/me without triggering unauthorized redirect when suppressed', async () => {
+    document.cookie = 'vault_csrf=csrf-token-1; path=/';
+    const onUnauthorized = vi.fn();
+    setOnUnauthorized(onUnauthorized);
+    let meAttempts = 0;
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/auth/me')) {
+        meAttempts += 1;
+        if (meAttempts === 1) {
+          return makeJsonResponse(
+            { error: { code: 'UNAUTHORIZED', message: 'Access expired' } },
+            401,
+          );
+        }
+        return makeJsonResponse({ user: { id: 'u1', email: 'a@b.com', mfaEnabled: false } }, 200);
+      }
+      if (url.endsWith('/auth/refresh')) {
+        return makeJsonResponse({ ok: true }, 200);
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    });
+
+    const res = await apiClient.get<{ user: { id: string } }>('/auth/me', {
+      suppressUnauthorizedHandler: true,
+    });
+
+    expect(res.user.id).toBe('u1');
+    expect(fetchSpy).toHaveBeenCalledTimes(3);
+    expect(onUnauthorized).not.toHaveBeenCalled();
+  });
 });

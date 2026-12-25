@@ -11,6 +11,7 @@ import {
   ZodValidationException,
   ZodValidationPipe,
 } from '../../src/common/zod-validation.pipe';
+import { VaultThrottlerGuard } from '../../src/common/throttler.guard';
 import { parseEnv } from '../../src/config/env.schema';
 import { EnvService } from '../../src/config/env.service';
 import { CryptoService } from '../../src/modules/crypto/crypto.service';
@@ -191,5 +192,27 @@ describe('RedactingExceptionFilter', () => {
     const logged = JSON.stringify(errorSpy.mock.calls[0]);
     expect(logged).not.toContain('secretJwt');
     expect(logged).not.toContain('"stack"');
+  });
+});
+
+describe('VaultThrottlerGuard', () => {
+  it('tracks authenticated requests by user:<id> and login requests by ip-email', async () => {
+    const guard = Object.create(VaultThrottlerGuard.prototype) as {
+      getTracker(req: Record<string, unknown>): Promise<string>;
+    };
+
+    const userTracker = await guard.getTracker({
+      ip: '127.0.0.1',
+      path: '/api/v1/credentials/123/reveal',
+      user: { id: 'user-uuid-1' },
+    });
+    expect(userTracker).toBe('user:user-uuid-1');
+
+    const loginTracker = await guard.getTracker({
+      ip: '127.0.0.1',
+      path: '/api/v1/auth/login',
+      body: { email: 'Alice@Example.com' },
+    });
+    expect(loginTracker).toBe('ip-email:127.0.0.1:alice@example.com');
   });
 });

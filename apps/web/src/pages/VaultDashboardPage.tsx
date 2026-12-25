@@ -88,6 +88,9 @@ export function VaultDashboardPage() {
         );
         setItems(res.items);
         setPagination(res.pagination);
+        if (res.items.length === 0 && page > 1) {
+          setPage(Math.max(1, res.pagination.totalPages));
+        }
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') {
           return;
@@ -98,7 +101,9 @@ export function VaultDashboardPage() {
           setApiError('Unable to load credentials. Please try again.');
         }
       } finally {
-        setIsLoading(false);
+        if (!signal?.aborted) {
+          setIsLoading(false);
+        }
       }
     },
     [page, typeFilter, searchQuery, tagFilter],

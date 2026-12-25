@@ -42,9 +42,14 @@ describe('parseEnv', () => {
     expect(parsed.corsOrigins).toEqual(['http://localhost:5173', 'https://vault.example.com']);
   });
 
-  it('parses COOKIE_SECURE="true" as boolean true', () => {
+  it('parses COOKIE_SECURE="true" as boolean true and enforces cookieSecure=true in production', () => {
     const parsed = parseEnv(makeValidEnv({ COOKIE_SECURE: 'true' }));
     expect(parsed.cookieSecure).toBe(true);
+
+    const prodParsed = parseEnv(
+      makeValidEnv({ NODE_ENV: 'production', COOKIE_SECURE: 'false' }),
+    );
+    expect(prodParsed.cookieSecure).toBe(true);
   });
 
   it('rejects when VAULT_KEK_ACTIVE_VERSION is missing from VAULT_KEK_KEYS_JSON', () => {

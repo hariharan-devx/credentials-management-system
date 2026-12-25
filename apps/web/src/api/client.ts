@@ -39,7 +39,6 @@ const NON_REFRESHABLE_AUTH_PATHS = new Set([
   '/auth/refresh',
   '/auth/logout',
   '/auth/csrf',
-  '/auth/me',
   '/auth/password-reset/request',
   '/auth/password-reset/confirm',
 ]);
@@ -219,6 +218,7 @@ export interface RequestOptions {
   body?: unknown;
   headers?: Record<string, string>;
   signal?: AbortSignal;
+  suppressUnauthorizedHandler?: boolean;
 }
 
 async function executeRequest<T>(
@@ -264,7 +264,9 @@ async function executeRequest<T>(
     if (refreshed) {
       return executeRequest<T>(method, path, options, true);
     }
-    onUnauthorizedHandler?.();
+    if (!options.suppressUnauthorizedHandler) {
+      onUnauthorizedHandler?.();
+    }
   }
 
   throw await parseErrorResponse(response);

@@ -49,7 +49,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     async function bootstrapSession() {
       setIsLoading(true);
       try {
-        const res = await authApi.me(controller.signal);
+        const res = await authApi.me(controller.signal, {
+          suppressUnauthorizedHandler: true,
+        });
         if (active) {
           setUser(res.user);
           setMfaPending(false);
