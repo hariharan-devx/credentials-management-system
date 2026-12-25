@@ -97,9 +97,11 @@ describe('Credential schemas', () => {
     ).toThrow();
   });
 
-  it('caps list pagination limit at 50 and defaults reveal intent', () => {
+  it('caps list pagination limit at 50 and page at 100000, and defaults reveal intent', () => {
     expect(ListCredentialsQuerySchema.parse({}).limit).toBe(20);
     expect(() => ListCredentialsQuerySchema.parse({ limit: 51 })).toThrow();
+    expect(() => ListCredentialsQuerySchema.parse({ page: 0 })).toThrow();
+    expect(() => ListCredentialsQuerySchema.parse({ page: 100_001 })).toThrow();
     expect(RevealCredentialRequestSchema.parse({}).intent).toBe('reveal');
   });
 

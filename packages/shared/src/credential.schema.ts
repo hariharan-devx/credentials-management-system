@@ -117,9 +117,11 @@ export const UpdateCredentialMetadataSchema = z
   })
   .strict();
 
+export const MAX_CREDENTIALS_PAGE = 100_000;
+
 export const ListCredentialsQuerySchema = z
   .object({
-    page: z.coerce.number().int().min(1).default(1),
+    page: z.coerce.number().int().min(1).max(MAX_CREDENTIALS_PAGE).default(1),
     limit: z.coerce.number().int().min(1).max(50).default(20),
     type: CredentialTypeSchema.optional(),
     q: z.string().trim().max(100).optional(),

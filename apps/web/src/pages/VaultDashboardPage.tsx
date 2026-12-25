@@ -8,10 +8,14 @@ import {
   Box,
   Button,
   Chip,
+  FormControl,
   IconButton,
   InputAdornment,
+  InputLabel,
+  MenuItem,
   Pagination,
   Paper,
+  Select,
   Skeleton,
   Stack,
   Table,
@@ -24,8 +28,13 @@ import {
   Tooltip,
   Typography,
 } from '@mui/material';
-import type { CredentialMetadata, CredentialType } from '@vault/shared';
+import {
+  MAX_CREDENTIALS_PAGE,
+  type CredentialMetadata,
+  type CredentialType,
+} from '@vault/shared';
 import { useCallback, useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { ApiError } from '../api/client';
 import { credentialsApi, type PaginationMeta } from '../api/credentials';
 import { CredentialDetailDrawer } from '../components/CredentialDetailDrawer';
@@ -39,14 +48,42 @@ import {
 
 type FilterType = 'ALL' | CredentialType;
 
+const PAGE_SIZE_OPTIONS = [10, 20, 50] as const;
+type PageSizeOption = (typeof PAGE_SIZE_OPTIONS)[number];
+const DEFAULT_PAGE_SIZE: PageSizeOption = 20;
+
 const DEFAULT_PAGINATION: PaginationMeta = {
   page: 1,
-  limit: 20,
+  limit: DEFAULT_PAGE_SIZE,
   total: 0,
   totalPages: 1,
 };
 
+function parsePageParam(raw: string | null): number {
+  if (!raw || !/^\d+$/.test(raw)) {
+    return 1;
+  }
+  const parsed = Number(raw);
+  return Number.isSafeInteger(parsed) && parsed >= 1 && parsed <= MAX_CREDENTIALS_PAGE
+    ? parsed
+    : 1;
+}
+
+function parseLimitParam(raw: string | null): PageSizeOption {
+  if (!raw || !/^\d+$/.test(raw)) {
+    return DEFAULT_PAGE_SIZE;
+  }
+  const parsed = Number(raw);
+  return (PAGE_SIZE_OPTIONS as readonly number[]).includes(parsed)
+    ? (parsed as PageSizeOption)
+    : DEFAULT_PAGE_SIZE;
+}
+
 export function VaultDashboardPage() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const page = parsePageParam(searchParams.get('page'));
+  const limit = parseLimitParam(searchParams.get('limit'));
+
   const [items, setItems] = useState<CredentialMetadata[]>([]);
   const [pagination, setPagination] = useState<PaginationMeta>(DEFAULT_PAGINATION);
   const [isLoading, setIsLoading] = useState(true);
@@ -55,7 +92,6 @@ export function VaultDashboardPage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [typeFilter, setTypeFilter] = useState<FilterType>('ALL');
   const [tagFilter, setTagFilter] = useState('');
-  const [page, setPage] = useState(1);
   const [reloadTick, setReloadTick] = useState(0);
 
   const [formOpen, setFormOpen] = useState(false);
@@ -71,28 +107,55 @@ export function VaultDashboardPage() {
   const hasActiveFilters =
     Boolean(searchQuery.trim()) || typeFilter !== 'ALL' || Boolean(tagFilter.trim());
 
+  const updatePaginationParams = useCallback(
+    (nextPage: number, nextLimit: PageSizeOption, replace = false) => {
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          next.set('page', String(nextPage));
+          next.set('limit', String(nextLimit));
+          return next;
+        },
+        { replace },
+      );
+    },
+    [setSearchParams],
+  );
+
+  const resetToFirstPage = useCallback(() => {
+    if (page !== 1) {
+      updatePaginationParams(1, limit, true);
+    }
+  }, [page, limit, updatePaginationParams]);
+
   const loadCredentials = useCallback(
     async (signal?: AbortSignal) => {
+      let redirectingPage = false;
       setIsLoading(true);
       setApiError(null);
       try {
         const res = await credentialsApi.list(
           {
             page,
-            limit: 20,
+            limit,
             type: typeFilter === 'ALL' ? undefined : typeFilter,
             q: searchQuery.trim() || undefined,
             tag: tagFilter.trim() || undefined,
           },
           signal,
         );
+        if (signal?.aborted) {
+          return;
+        }
+        if (res.items.length === 0 && page > 1) {
+          redirectingPage = true;
+          updatePaginationParams(Math.max(1, res.pagination.totalPages), limit, true);
+          return;
+        }
         setItems(res.items);
         setPagination(res.pagination);
-        if (res.items.length === 0 && page > 1) {
-          setPage(Math.max(1, res.pagination.totalPages));
-        }
       } catch (err) {
-        if (err instanceof DOMException && err.name === 'AbortError') {
+        if ((err instanceof Error && err.name === 'AbortError') || signal?.aborted) {
           return;
         }
         if (err instanceof ApiError) {
@@ -101,12 +164,12 @@ export function VaultDashboardPage() {
           setApiError('Unable to load credentials. Please try again.');
         }
       } finally {
-        if (!signal?.aborted) {
+        if (!signal?.aborted && !redirectingPage) {
           setIsLoading(false);
         }
       }
     },
-    [page, typeFilter, searchQuery, tagFilter],
+    [page, limit, typeFilter, searchQuery, tagFilter, updatePaginationParams],
   );
 
   useEffect(() => {
@@ -119,7 +182,7 @@ export function VaultDashboardPage() {
     setSearchQuery('');
     setTypeFilter('ALL');
     setTagFilter('');
-    setPage(1);
+    resetToFirstPage();
   };
 
   const handleOpenCreate = () => {
@@ -192,7 +255,7 @@ export function VaultDashboardPage() {
               value={searchQuery}
               onChange={(e) => {
                 setSearchQuery(e.target.value);
-                setPage(1);
+                resetToFirstPage();
               }}
               InputProps={{
                 startAdornment: (
@@ -210,7 +273,7 @@ export function VaultDashboardPage() {
               value={tagFilter}
               onChange={(e) => {
                 setTagFilter(e.target.value);
-                setPage(1);
+                resetToFirstPage();
               }}
             />
           </Stack>
@@ -224,7 +287,7 @@ export function VaultDashboardPage() {
               aria-pressed={typeFilter === 'ALL'}
               onClick={() => {
                 setTypeFilter('ALL');
-                setPage(1);
+                resetToFirstPage();
               }}
             />
             {CREDENTIAL_TYPES.map((typeOption) => {
@@ -239,7 +302,7 @@ export function VaultDashboardPage() {
                   aria-pressed={selected}
                   onClick={() => {
                     setTypeFilter(typeOption);
-                    setPage(1);
+                    resetToFirstPage();
                   }}
                 />
               );
@@ -404,20 +467,55 @@ export function VaultDashboardPage() {
             </Table>
           </TableContainer>
 
-          {pagination.totalPages > 1 && (
-            <Stack direction="row" justifyContent="space-between" alignItems="center">
-              <Typography variant="caption" color="text.secondary">
-                Showing page {pagination.page} of {pagination.totalPages} ({pagination.total}{' '}
-                total)
-              </Typography>
-              <Pagination
-                count={pagination.totalPages}
-                page={pagination.page}
-                onChange={(_, nextPage) => setPage(nextPage)}
-                color="primary"
-              />
+          <Stack
+            direction={{ xs: 'column', sm: 'row' }}
+            justifyContent="space-between"
+            alignItems={{ sm: 'center' }}
+            spacing={2}
+          >
+            <Typography variant="caption" color="text.secondary">
+              {(() => {
+                const startItem = (pagination.page - 1) * pagination.limit + 1;
+                const endItem = Math.min(pagination.total, startItem + items.length - 1);
+                const noun = pagination.total === 1 ? 'credential' : 'credentials';
+                return `Showing ${startItem}–${endItem} of ${pagination.total} ${noun}`;
+              })()}
+            </Typography>
+
+            <Stack direction="row" spacing={2} alignItems="center" flexWrap="wrap" useFlexGap>
+              <FormControl size="small" sx={{ minWidth: 110 }}>
+                <InputLabel id="page-size-select-label" htmlFor="page-size-select">
+                  Per page
+                </InputLabel>
+                <Select
+                  id="page-size-select"
+                  labelId="page-size-select-label"
+                  label="Per page"
+                  value={limit}
+                  onChange={(e) => {
+                    const nextLimit = Number(e.target.value) as PageSizeOption;
+                    updatePaginationParams(1, nextLimit);
+                  }}
+                >
+                  {PAGE_SIZE_OPTIONS.map((option) => (
+                    <MenuItem key={option} value={option}>
+                      {option}
+                    </MenuItem>
+                  ))}
+                </Select>
+              </FormControl>
+
+              {pagination.totalPages > 1 && (
+                <Pagination
+                  count={pagination.totalPages}
+                  page={pagination.page}
+                  onChange={(_, nextPage) => updatePaginationParams(nextPage, limit)}
+                  color="primary"
+                  aria-label="Credentials pagination"
+                />
+              )}
             </Stack>
-          )}
+          </Stack>
         </Stack>
       )}
 

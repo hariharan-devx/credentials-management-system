@@ -691,4 +691,82 @@ describe('Vault API Integration (Auth, MFA, CSRF, Crypto, Vault CRUD, Anti-IDOR,
       await appV2.close();
     }
   });
+
+  it('paginates credentials deterministically with limit=10 across pages even on identical timestamps', async () => {
+    const agent = request.agent(app.getHttpServer());
+    let csrf = await initCsrf(agent);
+
+    const regRes = await agent
+      .post('/api/v1/auth/register')
+      .set('X-CSRF-Token', csrf)
+      .send({ email: 'paginate@example.com', password: 'VaultStrong!Password1' })
+      .expect(201);
+    csrf = extractCookieValue(regRes.headers['set-cookie'], 'vault_csrf') ?? csrf;
+    const userId = regRes.body.user.id as string;
+
+    // Insert 15 credentials sharing the exact same updatedAt timestamp
+    const sharedTimestamp = new Date('2026-06-01T12:00:00.000Z');
+    const insertedIds: string[] = [];
+    for (let i = 1; i <= 15; i += 1) {
+      const id = `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`;
+      insertedIds.push(id);
+      await db.insert(credentials).values({
+        id,
+        userId,
+        type: 'API_KEY',
+        name: `Key ${String(i).padStart(2, '0')}`,
+        tags: ['pag'],
+        maskedPreview: '••••1234',
+        ciphertext: 'ct',
+        iv: 'iv',
+        authTag: 'tag',
+        wrappedDek: 'wdek',
+        dekIv: 'div',
+        dekAuthTag: 'dtag',
+        keyVersion: 1,
+        createdAt: sharedTimestamp,
+        updatedAt: sharedTimestamp,
+      });
+    }
+
+    const page1 = await agent.get('/api/v1/credentials?page=1&limit=10').expect(200);
+    const page2 = await agent.get('/api/v1/credentials?page=2&limit=10').expect(200);
+
+    expect(page1.body.pagination).toEqual({
+      page: 1,
+      limit: 10,
+      total: 15,
+      totalPages: 2,
+    });
+    expect(page2.body.pagination).toEqual({
+      page: 2,
+      limit: 10,
+      total: 15,
+      totalPages: 2,
+    });
+    expect(page1.body.items).toHaveLength(10);
+    expect(page2.body.items).toHaveLength(5);
+
+    const p1Ids = page1.body.items.map((item: { id: string }) => item.id);
+    const p2Ids = page2.body.items.map((item: { id: string }) => item.id);
+    // Deterministic DESC id tie-breaker: no duplicates or missing rows across pages
+    expect(new Set([...p1Ids, ...p2Ids]).size).toBe(15);
+    expect(p1Ids[0]).toBe(insertedIds[14]);
+    expect(p2Ids[4]).toBe(insertedIds[0]);
+
+    // Out-of-range page beyond totalPages returns empty items with accurate totals
+    const outOfRange = await agent.get('/api/v1/credentials?page=99&limit=10').expect(200);
+    expect(outOfRange.body.items).toHaveLength(0);
+    expect(outOfRange.body.pagination).toEqual({
+      page: 99,
+      limit: 10,
+      total: 15,
+      totalPages: 2,
+    });
+
+    // Invalid pagination query parameters fail validation cleanly (400)
+    await agent.get('/api/v1/credentials?page=0').expect(400);
+    await agent.get('/api/v1/credentials?limit=51').expect(400);
+    await agent.get('/api/v1/credentials?page=100001').expect(400);
+  });
 });

@@ -124,7 +124,7 @@ export class CredentialsRepository {
         .select(METADATA_COLUMNS)
         .from(credentials)
         .where(whereClause)
-        .orderBy(desc(credentials.updatedAt))
+        .orderBy(desc(credentials.updatedAt), desc(credentials.id))
         .limit(query.limit)
         .offset(offset),
       this.db
