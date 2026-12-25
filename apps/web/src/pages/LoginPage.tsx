@@ -49,6 +49,7 @@ export function LoginPage() {
     <AuthPageShell
       title="Sign in to Vault"
       subtitle="Access your encrypted credentials safely"
+      enable3DBackground
     >
       <form onSubmit={handleSubmit(onSubmit)} noValidate>
         <Stack spacing={2.5}>
