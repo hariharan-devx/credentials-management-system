@@ -1,0 +1,19 @@
+{
+  "name": "credentials-management-system",
+  "private": true,
+  "version": "0.1.0",
+  "packageManager": "pnpm@12.21.0",
+  "engines": {
+    "node": ">=22.0.0",
+    "pnpm": ">=9.0.0"
+  },
+  "scripts": {
+    "build": "pnpm --filter @vault/shared build && pnpm --filter @vault/api build && pnpm --filter @vault/web build",
+    "test": "pnpm -r test",
+    "typecheck": "pnpm --filter @vault/shared typecheck && pnpm --filter @vault/api typecheck && pnpm --filter @vault/web typecheck",
+    "db:generate": "pnpm --filter @vault/api db:generate",
+    "db:migrate": "pnpm --filter @vault/api db:migrate",
+    "dev:api": "pnpm --filter @vault/api dev",
+    "dev:web": "pnpm --filter @vault/web dev"
+  }
+}
